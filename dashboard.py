@@ -2,6 +2,7 @@
 Progress 3.0 — Panel SEO semanal — La Fábrica del SEO
 """
 import os
+import html
 import json
 import re
 import unicodedata
@@ -341,6 +342,31 @@ def chips_eventos_html(ke):
             f'white-space:nowrap">{k} ({v})</span>'
         )
     return "".join(out)
+
+def limpia_cliente(nombre):
+    """Quita el prefijo 'SEO + ' / 'SEO ' del nombre del proyecto de Asana."""
+    return re.sub(r"^SEO\s*\+?\s*", "", nombre or "").strip() or (nombre or "")
+
+def celdas_formularios_html(r, bb, graves=()):
+    """Dos celdas: formularios recibidos (con aviso si algo no cuadra) y leads."""
+    rec = r.get("Recibidos")
+    if rec is None or pd.isna(rec):
+        vacia = f'<td style="{bb};text-align:right;color:#94a3b8">—</td>'
+        return [vacia, vacia]
+    aviso = r.get("form_aviso") or ""
+    marca = ""
+    if aviso:
+        col = "#dc2626" if r.get("Cliente") in graves else "#d97706"
+        marca = (f'<span title="{html.escape(aviso)}" style="color:{col};'
+                 f'margin-left:5px;cursor:help">&#9888;</span>')
+    lead = r.get("Leads")
+    lead = 0 if lead is None or pd.isna(lead) else int(lead)
+    ltxt = (f'<span style="color:#16a34a;font-weight:600">{lead}</span>'
+            if lead else '<span style="color:#94a3b8">0</span>')
+    return [
+        f'<td style="{bb};text-align:right;white-space:nowrap">{int(rec)}{marca}</td>',
+        f'<td style="{bb};text-align:right">{ltxt}</td>',
+    ]
 
 def tarjeta_html(fondo, borde, etiqueta, nombre, lineas):
     """Tarjeta-destacado para la portada del Resumen."""
@@ -873,6 +899,32 @@ with tab_conv:
     clientes_data = metricas["clientes"]
     st.caption(f"Semana {metricas['fecha_desde']} → {metricas['fecha_hasta']}  vs  semana anterior")
 
+    # ── Formularios que llegan de verdad (Sheet) vs eventos de GA4 ──
+    hay_formularios = any("form_recibidos" in d for d in clientes_data.values())
+    avisos_form = [a for a in (metricas.get("avisos_formularios") or []) if a.get("grave")]
+    clientes_graves = {a.get("cliente") for a in avisos_form}
+    if avisos_form:
+        filas_av = "".join(
+            '<div style="font-size:0.88rem;color:#7f1d1d;padding:3px 0">'
+            f'<b>{html.escape(limpia_cliente(a.get("cliente", "")))}</b> — '
+            f'{html.escape(a.get("aviso", ""))}</div>'
+            for a in avisos_form
+        )
+        st.markdown(
+            '<div style="background:#fef2f2;border-left:4px solid #dc2626;border-radius:6px;'
+            'padding:12px 14px;margin:8px 0 2px">'
+            '<div style="font-weight:600;color:#991b1b;margin-bottom:5px">'
+            '📩 Formularios que no cuadran con GA4</div>'
+            f'{filas_av}</div>',
+            unsafe_allow_html=True,
+        )
+    elif hay_formularios:
+        st.markdown(
+            '<div style="color:#16a34a;font-size:0.9rem;padding:6px 0 0">'
+            '✓ Los formularios recibidos cuadran con los eventos de GA4</div>',
+            unsafe_allow_html=True,
+        )
+
     st.divider()
 
     # Datos por cliente
@@ -892,6 +944,10 @@ with tab_conv:
             "Revenue (€)": d.get("revenue", 0) or 0,
             "ke": dict(ke),
             "GA4": "✓" if d.get("ga4_ok") else "✗",
+            "Recibidos": d.get("form_recibidos"),
+            "Leads": d.get("form_leads"),
+            "Spam": d.get("form_spam"),
+            "form_aviso": d.get("form_aviso") or "",
         })
 
     df_conv = pd.DataFrame(rows_conv).sort_values("Conv. actual", ascending=False)
@@ -907,6 +963,8 @@ with tab_conv:
     def render_tabla_conv(df_sub):
         headers = [("Cliente", "left"), ("Esta semana", "right"),
                    ("Semana anterior", "right"), ("Δ %", "right")]
+        if hay_formularios:
+            headers += [("Formularios", "right"), ("Leads", "right")]
         if hay_revenue:
             headers.append(("Revenue", "right"))
         headers.append(("Desglose por evento", "left"))
@@ -931,6 +989,8 @@ with tab_conv:
                 f'<td style="{bb};text-align:right">{int(r["Conv. anterior"])}</td>',
                 f'<td style="{bb};text-align:right">{dtxt}</td>',
             ]
+            if hay_formularios:
+                cells += celdas_formularios_html(r, bb, clientes_graves)
             if hay_revenue:
                 rev = r["Revenue (€)"]
                 rtxt = (f'{rev:,.0f}'.replace(",", ".") + " €") if rev else "—"
