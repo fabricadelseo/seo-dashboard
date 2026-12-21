@@ -344,8 +344,11 @@ def chips_eventos_html(ke):
     return "".join(out)
 
 def limpia_cliente(nombre):
-    """Quita el prefijo 'SEO + ' / 'SEO ' del nombre del proyecto de Asana."""
-    return re.sub(r"^SEO\s*\+?\s*", "", nombre or "").strip() or (nombre or "")
+    """Nombre del proyecto de Asana sin el 'SEO + ' / ' SEO' ni los asteriscos."""
+    n = (nombre or "").replace("**", "")
+    n = re.sub(r"^SEO\s*\+?\s*", "", n)
+    n = re.sub(r"\s+SEO$", "", n)
+    return n.strip() or (nombre or "")
 
 def celdas_formularios_html(r, bb, graves=()):
     """Dos celdas: formularios recibidos (con aviso si algo no cuadra) y leads."""
@@ -903,25 +906,35 @@ with tab_conv:
     hay_formularios = any("form_recibidos" in d for d in clientes_data.values())
     avisos_form = [a for a in (metricas.get("avisos_formularios") or []) if a.get("grave")]
     clientes_graves = {a.get("cliente") for a in avisos_form}
-    if avisos_form:
+
+    # Dos cajas distintas: una es un problema de medición y la otra del propio
+    # formulario. "tipo" por defecto "ga4" para las métricas de antes del cambio.
+    CAJAS_FORM = [
+        ("ga4", "📩 Formularios que no cuadran con GA4", "#dc2626", "#fef2f2", "#991b1b"),
+        ("spam", "🧹 Formularios ahogados en spam", "#d97706", "#fffbeb", "#92400e"),
+    ]
+    for clave, titulo, borde, fondo, color in CAJAS_FORM:
+        grupo = [a for a in avisos_form if a.get("tipo", "ga4") == clave]
+        if not grupo:
+            continue
         filas_av = "".join(
-            '<div style="font-size:0.88rem;color:#7f1d1d;padding:3px 0">'
+            f'<div style="font-size:0.88rem;color:{color};padding:3px 0">'
             f'<b>{html.escape(limpia_cliente(a.get("cliente", "")))}</b> — '
             f'{html.escape(a.get("aviso", ""))}</div>'
-            for a in avisos_form
+            for a in grupo
         )
         st.markdown(
-            '<div style="background:#fef2f2;border-left:4px solid #dc2626;border-radius:6px;'
+            f'<div style="background:{fondo};border-left:4px solid {borde};border-radius:6px;'
             'padding:12px 14px;margin:8px 0 2px">'
-            '<div style="font-weight:600;color:#991b1b;margin-bottom:5px">'
-            '📩 Formularios que no cuadran con GA4</div>'
+            f'<div style="font-weight:600;color:{color};margin-bottom:5px">{titulo}</div>'
             f'{filas_av}</div>',
             unsafe_allow_html=True,
         )
-    elif hay_formularios:
+    if hay_formularios and not avisos_form:
         st.markdown(
             '<div style="color:#16a34a;font-size:0.9rem;padding:6px 0 0">'
-            '✓ Los formularios recibidos cuadran con los eventos de GA4</div>',
+            '✓ Los formularios recibidos cuadran con los eventos de GA4, '
+            'y ninguno está ahogado en spam</div>',
             unsafe_allow_html=True,
         )
 
@@ -947,7 +960,9 @@ with tab_conv:
             "Recibidos": d.get("form_recibidos"),
             "Leads": d.get("form_leads"),
             "Spam": d.get("form_spam"),
-            "form_aviso": d.get("form_aviso") or "",
+            "Dudosos": d.get("form_dudosos"),
+            "form_aviso": " · ".join(
+                a for a in (d.get("form_aviso"), d.get("form_aviso_spam")) if a),
         })
 
     df_conv = pd.DataFrame(rows_conv).sort_values("Conv. actual", ascending=False)
